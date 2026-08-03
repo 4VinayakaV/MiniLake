@@ -1,0 +1,224 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>com.minilake</groupId>
+  <artifactId>minilake</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>jar</packaging>
+
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+
+    <awssdk.version>2.25.60</awssdk.version>
+    <parquet.version>1.13.1</parquet.version>
+    <avro.version>1.11.3</avro.version>
+    <hadoop.version>3.3.6</hadoop.version>
+    <jackson.version>2.17.0</jackson.version>
+    <slf4j.version>2.0.13</slf4j.version>
+    <junit.version>5.10.2</junit.version>
+    <testcontainers.version>1.19.8</testcontainers.version>
+
+    <!--
+      Two separate JDK-hardening issues show up running Hadoop's local-filesystem code
+      (used to write/read Parquet to a temp file) on a modern JDK:
+
+      1. add-opens: Hadoop reaches into JDK-internal packages via reflection. Java 17
+         enforces strong module encapsulation by default, so without these opens it
+         throws InaccessibleObjectException at runtime.
+      2. java.security.manager=allow: Hadoop's UserGroupInformation still calls the
+         deprecated Subject.getSubject(AccessControlContext). Since JDK 18 that throws
+         UnsupportedOperationException unless the JVM is explicitly started with this
+         flag (the default became "disallow" as part of JEP 411's deprecation of the
+         Security Manager) — this bites even though we never use a SecurityManager
+         ourselves.
+
+      Centralized here so both the demo (exec-maven-plugin) and the tests (surefire)
+      use the same flags.
+    -->
+    <minilake.hadoopJvmArgs>
+      -Djava.security.manager=allow
+      --add-opens java.base/java.lang=ALL-UNNAMED
+      --add-opens java.base/java.util=ALL-UNNAMED
+      --add-opens java.base/java.util.concurrent=ALL-UNNAMED
+      --add-opens java.base/java.util.concurrent.atomic=ALL-UNNAMED
+      --add-opens java.base/java.io=ALL-UNNAMED
+      --add-opens java.base/java.net=ALL-UNNAMED
+      --add-opens java.base/java.nio=ALL-UNNAMED
+      --add-opens java.base/sun.nio.ch=ALL-UNNAMED
+      --add-opens java.base/sun.nio.fs=ALL-UNNAMED
+    </minilake.hadoopJvmArgs>
+  </properties>
+
+  <dependencies>
+    <!-- Object storage: talk to MinIO (and, unmodified, real S3) via the AWS SDK v2 -->
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>s3</artifactId>
+      <version>${awssdk.version}</version>
+    </dependency>
+
+    <!-- Parquet base files, written/read through Avro's GenericRecord -->
+    <dependency>
+      <groupId>org.apache.parquet</groupId>
+      <artifactId>parquet-avro</artifactId>
+      <version>${parquet.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.avro</groupId>
+      <artifactId>avro</artifactId>
+      <version>${avro.version}</version>
+    </dependency>
+
+    <!--
+      Parquet's Java API is built on Hadoop's Configuration/Path/FileSystem types.
+      hadoop-common alone (no hadoop-client/yarn/mapreduce) is enough to read and
+      write local files, which is all Day 1 needs.
+    -->
+    <dependency>
+      <groupId>org.apache.hadoop</groupId>
+      <artifactId>hadoop-common</artifactId>
+      <version>${hadoop.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>org.slf4j</groupId>
+          <artifactId>slf4j-log4j12</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>log4j</groupId>
+          <artifactId>log4j</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <!--
+      parquet-hadoop's ParquetWriter constructor references
+      org.apache.hadoop.mapreduce.lib.output.FileOutputFormat even outside an actual
+      MapReduce job, so hadoop-common alone throws NoClassDefFoundError at write time.
+      This is the smallest module that supplies that class.
+    -->
+    <dependency>
+      <groupId>org.apache.hadoop</groupId>
+      <artifactId>hadoop-mapreduce-client-core</artifactId>
+      <version>${hadoop.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>org.slf4j</groupId>
+          <artifactId>slf4j-log4j12</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>log4j</groupId>
+          <artifactId>log4j</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+
+    <!--
+      Commit metadata JSON. jackson-core is declared explicitly (not just pulled in
+      transitively by jackson-databind) because hadoop-common depends on an older
+      jackson-core than jackson-databind here needs; without this direct declaration,
+      Maven's dependency-mediation would keep hadoop-common's older, incompatible one.
+    -->
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+      <version>${jackson.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-core</artifactId>
+      <version>${jackson.version}</version>
+    </dependency>
+
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-api</artifactId>
+      <version>${slf4j.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-simple</artifactId>
+      <version>${slf4j.version}</version>
+    </dependency>
+
+    <!-- Tests -->
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>${junit.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers</artifactId>
+      <version>${testcontainers.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>${testcontainers.version}</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.13.0</version>
+      </plugin>
+
+      <!--
+        Tests always run in a forked JVM (surefire's default), so passing the flags
+        below via argLine works without any extra ceremony.
+      -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>3.2.5</version>
+        <configuration>
+          <argLine>@{minilake.hadoopJvmArgs}</argLine>
+        </configuration>
+      </plugin>
+
+      <!--
+        exec:java runs the main class inside Maven's own already-started JVM, so JVM
+        flags such as add-opens can't be applied to it. exec:exec forks a real `java`
+        process instead, so we use that goal (bound to id "demo", not to any phase) for
+        running the write/read demo. See README for the run command.
+      -->
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>3.2.0</version>
+        <executions>
+          <execution>
+            <id>demo</id>
+            <configuration>
+              <executable>java</executable>
+              <arguments>
+                <argument>-Djava.security.manager=allow</argument>
+                <argument>--add-opens</argument><argument>java.base/java.lang=ALL-UNNAMED</argument>
+                <argument>--add-opens</argument><argument>java.base/java.util=ALL-UNNAMED</argument>
+                <argument>--add-opens</argument><argument>java.base/java.util.concurrent=ALL-UNNAMED</argument>
+                <argument>--add-opens</argument><argument>java.base/java.util.concurrent.atomic=ALL-UNNAMED</argument>
+                <argument>--add-opens</argument><argument>java.base/java.io=ALL-UNNAMED</argument>
+                <argument>--add-opens</argument><argument>java.base/java.net=ALL-UNNAMED</argument>
+                <argument>--add-opens</argument><argument>java.base/java.nio=ALL-UNNAMED</argument>
+                <argument>--add-opens</argument><argument>java.base/sun.nio.ch=ALL-UNNAMED</argument>
+                <argument>--add-opens</argument><argument>java.base/sun.nio.fs=ALL-UNNAMED</argument>
+                <argument>-classpath</argument>
+                <classpath/>
+                <argument>com.minilake.demo.WriteReadDemo</argument>
+              </arguments>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

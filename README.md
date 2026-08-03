@@ -104,34 +104,53 @@ Apache Hudi was created at Uber in 2016 to solve exactly this problem at petabyt
 
 | Component | Status |
 |---|---|
-| Timeline / Commit Log | 🔨 In Progress |
-| Concurrency Control | 🔨 In Progress |
-| Bloom Filter Index | 🔨 In Progress |
-| Record-Level Index | 🔨 In Progress |
+| Storage Abstraction (S3/MinIO) | ✅ Day 1 |
+| Parquet Base Files | ✅ Day 1 |
+| Timeline / Commit Log | ✅ Day 1 (single-writer only — see caveats below) |
+| Concurrency Control | 📋 Planned |
+| Bloom Filter Index | 📋 Planned |
+| Record-Level Index | 📋 Planned |
+| Upserts / Updates / Deletes | 📋 Planned |
 | Async Compaction | 📋 Planned |
 | Snapshot Query Mode | 📋 Planned |
 | Incremental Query Mode | 📋 Planned |
 | Kubernetes Deployment | 📋 Planned |
 | Prometheus / Grafana | 📋 Planned |
 
+Day 1 built a storage abstraction over MinIO/S3, Parquet base files, and an
+append-only commit timeline (`REQUESTED → INFLIGHT → COMPLETED`) with replay-based
+reads. See [docs/DAY1.md](docs/DAY1.md) for the design writeup — why immutable
+object storage forces this shape, how the replay read works, what a file group is,
+and what's deliberately not built yet.
+
 ---
 
 ## Getting Started
+
+Requires **JDK 17–23** (not 24+; see the "Things deliberately simplified" section of
+[docs/DAY1.md](docs/DAY1.md) — Hadoop's legacy security APIs don't work on JDK 24+,
+which permanently removed the Security Manager) and a local **Docker** daemon (used
+both by MinIO and by the test suite, which spins up its own throwaway MinIO
+container via Testcontainers).
 
 ```bash
 # Clone the repo
 git clone https://github.com/4VinayakaV/MiniLake.git
 cd MiniLake
 
-# Start local object storage (MinIO)
-docker-compose up -d minio
+# Start local object storage (MinIO) and auto-create the "minilake" bucket
+docker-compose up -d
 
-# Build
+# Build + run tests (tests use their own MinIO container, independent of the one above)
 mvn clean install
 
-# Run the demo — 5 concurrent writers, conflict detection, snapshot query
-mvn exec:java -Dexec.mainClass="com.minilake.demo.ConcurrentWriteDemo"
+# Run the Day 1 demo: write a batch of records, commit them, and read them back
+# by replaying the timeline — against the MinIO instance started above
+mvn compile exec:exec@demo
 ```
+
+If your default `java` is 24 or newer, point `JAVA_HOME` at a 17–23 JDK first, e.g.
+`JAVA_HOME=$(/usr/libexec/java_home -v 21) mvn clean install` on macOS.
 
 ---
 
